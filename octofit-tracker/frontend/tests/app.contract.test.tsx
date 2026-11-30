@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
 import App from '../src/App.js';
 
 function renderRoute(route: string) {
@@ -53,6 +54,25 @@ describe('OctoFit presentation contract', () => {
   it('requests workout suggestions for a specific user', async () => {
     renderRoute('/workouts');
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/workouts\/suggestions\/mona(%40|@)example\.com$/)));
+  });
+
+  it('loads suggestions for the selected email instead of showing the previous user', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).includes('mona')) {
+        return Promise.resolve(new Response(JSON.stringify({ suggestions: [{ title: 'Intervals', reason: 'Endurance' }] }), { status: 200 }));
+      }
+      return new Promise<Response>(() => {});
+    }));
+    renderRoute('/workouts');
+    await screen.findByText('Intervals');
+    const email = screen.getByLabelText(/user email/i);
+    await user.clear(email);
+    await user.type(email, 'hubot@example.com');
+    await user.click(screen.getByRole('button', { name: /find workouts/i }));
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/hubot(%40|@)example\.com$/));
+    expect(screen.queryByText('Intervals')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/loading/i);
   });
 
   for (const capability of capabilities) {

@@ -103,4 +103,35 @@ describe('OctoFit API contract', () => {
     expect(unknownResponse.status).toBeGreaterThanOrEqual(400);
     expect(unknownResponse.status).toBeLessThan(500);
   });
+
+  it('rejects invalid minutes and invalid or nonexistent team members', async () => {
+    const { user, team } = await createUserAndTeam('Mona', 'mona@example.com', 'Mona');
+    for (const minutes of [0, -5, '30', null]) {
+      const response = await request(app).post('/api/activities').send({
+        userId: user._id.toString(), teamId: team._id.toString(), type: 'run', minutes,
+      });
+      expect(response.status).toBe(400);
+    }
+    for (const members of [['not-an-id'], [new mongoose.Types.ObjectId().toString()]]) {
+      const response = await request(app).post('/api/teams').send({ name: 'Team', mascot: 'Mona', members });
+      expect(response.status).toBe(400);
+    }
+    expect(await Activity.countDocuments()).toBe(0);
+    expect(await Team.countDocuments()).toBe(1);
+  });
+
+  it('includes teams without activities in the leaderboard', async () => {
+    await Team.create({ name: 'Octocats', mascot: 'Mona' });
+    const response = await request(app).get('/api/leaderboard');
+    expect(response.body.leaderboard).toEqual([{ teamName: 'Octocats', totalPoints: 0, rank: 1 }]);
+  });
+
+  it('falls back to a recent activity when no workout matches the user goal', async () => {
+    const { user, team } = await createUserAndTeam('Mona', 'mona@example.com', 'Mona');
+    await User.updateOne({ _id: user._id }, { fitnessGoal: 'mobility' });
+    await Activity.create({ user: user._id, team: team._id, type: 'run', minutes: 20, points: 20, occurredAt: new Date() });
+    await Workout.create({ title: 'Intervals', focus: 'endurance', minutes: 30, difficulty: 'moderate' });
+    const response = await request(app).get('/api/workouts/suggestions/mona%40example.com');
+    expect(response.body.suggestions[0]).toMatchObject({ title: 'Intervals', reason: expect.stringMatching(/run/i) });
+  });
 });
